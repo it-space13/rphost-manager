@@ -40,7 +40,7 @@ if (-not $SkipComRegistration) {
 }
 if ($Arch -eq "x86") {
     Write-Host "x86: проверка V85.COMConnector в 32-битном PowerShell"
-    & "$env:windir\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command '$c = New-Object -ComObject V85.COMConnector; "OK"'
+    & "$env:windir\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command '$ErrorActionPreference = "Stop"; try { $c = New-Object -ComObject V85.COMConnector; "OK"; exit 0 } catch { $_.Exception.Message; exit 1 }'
     if ($LASTEXITCODE -ne 0) { throw "V85.COMConnector (x86) не создаётся" }
 } else { try {
     $c = New-Object -ComObject "V85.COMConnector"
