@@ -11,7 +11,7 @@
 | Область | Было | Стало |
 |---|---|---|
 | COM-коннектор | жёстко `V83.COMConnector` | `ComProgId` в настройках, по умолчанию `V85.COMConnector`; в лог пишется путь и версия зарегистрированной `comcntr.dll` |
-| Runtime | .NET Core 3.1 (EOL), AnyCPU/x86 | .NET 8, x64 (как и 64-битный сервер 1С 8.5) |
+| Runtime | .NET Core 3.1 (EOL), AnyCPU/x86 | .NET 8, сборки win-x64 и win-x86 (разрядность = разрядности сервера 1С) |
 | Восстановление лимитов | без `finally`: при исключении сервер оставался с лимитом «80% / 1 с» и непрерывно перезапускал rphost | `try/finally` + 5 повторов, при неудаче — запись `CRITICAL` с исходными значениями |
 | Память > 2 Гб | `int memorySize * 1024` переполнялся на rphost больше 2 Гб, суммарный объём считался неверно | расчёт в `long` |
 | Типы COM | прямые приведения `(int)`/`(long)` | `Convert.ToInt64/ToBoolean` — устойчиво к смене типов в 8.5 |
@@ -23,11 +23,11 @@
 
 ## Установка
 
-1. Установить [.NET 8 Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) (достаточно «.NET Runtime» или «ASP.NET Core Runtime»).
-2. Распаковать сборку, например, в `D:\RphostManager`.
+1. Установить [.NET 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) той же разрядности, что и сервер 1С (x64 или x86).
+2. Распаковать сборку нужной разрядности (`win-x64` для 64-битного сервера 1С, `win-x86` для 32-битного), например, в `D:\RphostManager`.
 3. От имени администратора:
    ```powershell
-   D:\RphostManager\scripts\install.ps1 -PlatformVersion 8.5.1.1621 -InstallDir D:\RphostManager
+   D:\RphostManager\scripts\install.ps1 -PlatformVersion 8.5.1.1621 -InstallDir D:\RphostManager -Arch x64
    ```
    Скрипт регистрирует `C:\Program Files\1cv8\8.5.1.1621\bin\comcntr.dll`, проверяет создание `V85.COMConnector`, создаёт службу с автоперезапуском при сбое.
 4. Заполнить `appsettings.json`, запустить службу, проверить `rphost-manager.log` в режиме `DryRun`, затем выставить `"DryRun": false` и перезапустить службу.
@@ -80,6 +80,7 @@
 ## Сборка
 
 ```powershell
-dotnet publish src/rphost-manager/rphost-manager.csproj -c Release -o publish
-Copy-Item scripts publish\scripts -Recurse
+dotnet publish src/rphost-manager/rphost-manager.csproj -c Release -r win-x64 -o publish-x64
+dotnet publish src/rphost-manager/rphost-manager.csproj -c Release -r win-x86 -o publish-x86
+Copy-Item scripts publish-x64\scripts -Recurse; Copy-Item scripts publish-x86\scripts -Recurse
 ```

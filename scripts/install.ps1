@@ -8,6 +8,7 @@ param(
     [string]$PlatformVersion = "8.5.1.1621",
     [string]$InstallDir      = "D:\RphostManager",
     [string]$ServiceName     = "1C RpHost Manager",
+    [ValidateSet("x64","x86")][string]$Arch = "x64",
     [switch]$SkipComRegistration
 )
 
@@ -20,23 +21,33 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 # 1. .NET 8 Runtime
 $runtimes = & dotnet --list-runtimes 2>$null
 if (-not ($runtimes -match "Microsoft.NETCore.App 8\.")) {
-    throw "Не найден .NET 8 Runtime (x64). Установите: https://dotnet.microsoft.com/download/dotnet/8.0"
+    throw "Не найден .NET 8 Runtime (x64). Установите runtime разрядности $Arch: https://dotnet.microsoft.com/download/dotnet/8.0"
 }
 
-# 2. COM-коннектор 8.5 (64-бит, из каталога сервера 1С)
-$comcntr = "C:\Program Files\1cv8\$PlatformVersion\bin\comcntr.dll"
+# 2. COM-коннектор 8.5 той же разрядности, что сервер 1С и сборка службы
+if ($Arch -eq "x64") {
+    $comcntr  = "$env:ProgramFiles\1cv8\$PlatformVersion\bin\comcntr.dll"
+    $regsvr32 = "$env:windir\System32\regsvr32.exe"
+} else {
+    $comcntr  = "${env:ProgramFiles(x86)}\1cv8\$PlatformVersion\bin\comcntr.dll"
+    $regsvr32 = "$env:windir\SysWOW64\regsvr32.exe"
+}
 if (-not $SkipComRegistration) {
     if (-not (Test-Path $comcntr)) { throw "Не найден $comcntr" }
-    & "$env:windir\System32\regsvr32.exe" /s $comcntr
+    & $regsvr32 /s $comcntr
     if ($LASTEXITCODE -ne 0) { throw "regsvr32 вернул $LASTEXITCODE" }
 }
-try {
+if ($Arch -eq "x86") {
+    Write-Host "x86: проверка V85.COMConnector в 32-битном PowerShell"
+    & "$env:windir\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command '$c = New-Object -ComObject V85.COMConnector; "OK"'
+    if ($LASTEXITCODE -ne 0) { throw "V85.COMConnector (x86) не создаётся" }
+} else { try {
     $c = New-Object -ComObject "V85.COMConnector"
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($c)
     Write-Host "V85.COMConnector создаётся - OK"
 } catch {
     throw "V85.COMConnector не создаётся: $($_.Exception.Message)"
-}
+} }
 
 # 3. Файлы службы (appsettings.json не перезаписывается, если уже есть)
 $src = Split-Path -Parent $PSScriptRoot
