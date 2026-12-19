@@ -27,6 +27,7 @@ namespace rphost_manager
         private readonly Dictionary<string, DateTime> _lastReset = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         private AppSettings Settings { get; }
+        private bool UseDispatchWrapper => !string.Equals(Settings.ComArgumentMarshaling, "Raw", StringComparison.OrdinalIgnoreCase);
         private string ProgId => string.IsNullOrWhiteSpace(Settings.ComProgId) ? "V85.COMConnector" : Settings.ComProgId;
 
         public RpHostManagerService(IOptions<AppSettings> options)
@@ -44,9 +45,25 @@ namespace rphost_manager
         {
             target.GetType().InvokeMember(name, BindingFlags.Public | BindingFlags.SetProperty, null, target, new object[] { value });
         }
-        private static object Call(object target, string name, params object[] args)
+        private object Call(object target, string name, params object[] args)
         {
-            return target.GetType().InvokeMember(name, BindingFlags.Public | BindingFlags.InvokeMethod, null, target, args);
+            return target.GetType().InvokeMember(name, BindingFlags.Public | BindingFlags.InvokeMethod, null, target, WrapComArguments(args));
+        }
+
+        // Built-in COM interop .NET 8 при позднем связывании передаёт __ComObject-аргумент как VT_UNKNOWN,
+        // а comcntr.dll ждёт VT_DISPATCH: Authenticate(cluster, ...) отвечает «Администратор кластера не аутентифицирован»,
+        // аналогично страдают GetWorkingProcesses/GetWorkingServers/UpdateWorkingServer.
+        // DispatchWrapper принудительно маршалит аргумент как VT_DISPATCH (поведение .NET Framework / PowerShell 5.1).
+        private object[] WrapComArguments(object[] args)
+        {
+            if (args == null || args.Length == 0 || !UseDispatchWrapper) return args;
+            object[] wrapped = new object[args.Length];
+            for (int i = 0; i < args.Length; i++)
+            {
+                object arg = args[i];
+                wrapped[i] = (arg != null && Marshal.IsComObject(arg)) ? new DispatchWrapper(arg) : arg;
+            }
+            return wrapped;
         }
         // COM может вернуть Int32/Int64/Double/Decimal в зависимости от версии платформы — приводим явно
         private static long GetInt64(object target, string name) => Convert.ToInt64(Get(target, name));
@@ -158,6 +175,7 @@ namespace rphost_manager
             if (!_connectorInfoLogged)
             {
                 LogConnectorLibrary(connectorType);
+                FileLogger.Log("COM object arguments marshaling: " + (UseDispatchWrapper ? "Dispatch (VT_DISPATCH)" : "Raw") + ".");
                 _connectorInfoLogged = true;
             }
 

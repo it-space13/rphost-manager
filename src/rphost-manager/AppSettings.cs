@@ -12,6 +12,11 @@ namespace rphost_manager
         // 8.5: BBAB44B3-6C80-43B1-AFEC-3094B12122BE, 8.3: 181E893D-73A4-4722-B61D-D604B3D67D47
         public string CLSID { get; set; } = string.Empty;
 
+        // Маршалинг COM-объектов (кластер, рабочий сервер), передаваемых аргументами в методы агента:
+        // "Dispatch" (по умолчанию) — как VT_DISPATCH через DispatchWrapper, обязательно для .NET 8 + 8.5;
+        // "Raw" — как в v2.0.0 (только для диагностики).
+        public string ComArgumentMarshaling { get; set; } = "Dispatch";
+
         public string ServerAddress { get; set; } = string.Empty; // tcp://srv1c:1540
         public string UserName { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
