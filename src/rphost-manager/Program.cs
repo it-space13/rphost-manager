@@ -1,51 +1,46 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using System.IO;
-using System.Reflection;
+using System;
 
 namespace rphost_manager
 {
     public static class Program
     {
-        private static IHost _host;
         public static void Main(string[] args)
         {
-            _host = CreateHostBuilder(args).Build();
-            _host.Run();
+            if (!OperatingSystem.IsWindows())
+            {
+                Console.Error.WriteLine("rphost-manager works on Windows only (COM connector 1C).");
+                return;
+            }
+            CreateHostBuilder(args).Build().Run();
         }
+
         private static IHostBuilder CreateHostBuilder(string[] args)
         {
             return Host.CreateDefaultBuilder(args)
-                .UseWindowsService()
-                .ConfigureServices(ConfigureServices);
-        }
-        private static void ConfigureServices(IServiceCollection services)
-        {
-            services.AddOptions();
-            
-            AppSettings settings = ConfigureAppSettings(services);
-            FileLogger.LogSize = settings.LogSize;
+                .UseContentRoot(AppContext.BaseDirectory)
+                .UseWindowsService(options => options.ServiceName = "1C RpHost Manager")
+                .ConfigureAppConfiguration((context, config) =>
+                {
+                    config.SetBasePath(AppContext.BaseDirectory);
+                })
+                .ConfigureServices((context, services) =>
+                {
+                    IConfiguration config = context.Configuration;
 
-            services.AddHostedService<WorkerService>();
-            services.AddSingleton<IRpHostManagerService, RpHostManagerService>();
-        }
-        private static AppSettings ConfigureAppSettings(IServiceCollection services)
-        {
-            Assembly asm = Assembly.GetExecutingAssembly();
-            string catalogPath = Path.GetDirectoryName(asm.Location);
+                    AppSettings settings = new AppSettings();
+                    config.Bind(settings);
+                    FileLogger.LogSize = settings.LogSize;
 
-            AppSettings settings = new AppSettings();
-            IConfigurationRoot config = new ConfigurationBuilder()
-                .SetBasePath(catalogPath)
-                .AddJsonFile("appsettings.json", optional: false)
-                .Build();
-            config.Bind(settings);
-
-            services.Configure<AppSettings>(config);
-            services.Configure<HostOptions>(config.GetSection("HostOptions"));
-
-            return settings;
+                    services.Configure<AppSettings>(config);
+                    services.Configure<HostOptions>(config.GetSection("HostOptions"));
+#pragma warning disable CA1416 // проверка платформы выполнена в Main
+                    services.AddSingleton<IRpHostManagerService, RpHostManagerService>();
+#pragma warning restore CA1416
+                    services.AddHostedService<WorkerService>();
+                });
         }
     }
 }

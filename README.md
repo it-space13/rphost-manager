@@ -1,76 +1,85 @@
-# 1C rphost manager
+# 1C rphost manager (адаптация под 1С:Предприятие 8.5)
+
+Форк [zhichkin/rphost-manager](https://github.com/zhichkin/rphost-manager), адаптированный под платформу **8.5.1.1621** (работает и с 8.3.15+ при `ComProgId = V83.COMConnector`).
 
 [Подробное описание идеи и решаемой задачи](https://rarus.ru/publications/20200518-ot-ekspertov-1c-rarus-optimizatsiya-perezapuska-rabochikh-protsessov-na-platforme-1c-8-3-15-i-vyshe-424479/#povyshennyi-raskhod-pamyati-i-vozmozhnye-prichiny)
 
-[Скачать актуальную версию rphost-manager](https://github.com/zhichkin/rphost-manager/releases)
+Служба Windows следит за объёмом памяти каждого rphost'а. Если какой-либо rphost превысил свой лимит, служба на `WorkingServerResetWaitTime` секунд выставляет рабочему серверу **TemporaryAllowedProcessesTotalMemory** = `ResetMemoryLimitPercent`% от текущего суммарного объёма и **TemporaryAllowedProcessesTotalMemoryTimeLimit** = 1 с. Менеджер кластера начинает мягкий перезапуск процессов, начиная с самого «тяжёлого». Затем служба возвращает исходные значения.
 
-Служба Windows, которая следит за объёмом памяти, потребляемой каждым rphost'ом 1C по отдельности.
+## Что изменено относительно оригинала (v1.0 → v2.0)
 
-**Цель мониторинга:** автоматический перезапуск rphost'ов для предотвращения деградации их производительности.
+| Область | Было | Стало |
+|---|---|---|
+| COM-коннектор | жёстко `V83.COMConnector` | `ComProgId` в настройках, по умолчанию `V85.COMConnector`; в лог пишется путь и версия зарегистрированной `comcntr.dll` |
+| Runtime | .NET Core 3.1 (EOL), AnyCPU/x86 | .NET 8, x64 (как и 64-битный сервер 1С 8.5) |
+| Восстановление лимитов | без `finally`: при исключении сервер оставался с лимитом «80% / 1 с» и непрерывно перезапускал rphost | `try/finally` + 5 повторов, при неудаче — запись `CRITICAL` с исходными значениями |
+| Память > 2 Гб | `int memorySize * 1024` переполнялся на rphost больше 2 Гб, суммарный объём считался неверно | расчёт в `long` |
+| Типы COM | прямые приведения `(int)`/`(long)` | `Convert.ToInt64/ToBoolean` — устойчиво к смене типов в 8.5 |
+| Безопасный запуск | — | `DryRun` (по умолчанию `true`): только логирование превышений |
+| Защита от циклов | — | `WorkingServerResetCooldown`: не чаще одного сброса сервера за N секунд |
+| Соединение | при ошибке объекты COM не освобождались | соединение пересоздаётся и освобождается на каждой инспекции |
+| Остановка службы | всегда ждала полный `ShutdownTimeout` | ждёт только завершения текущей инспекции |
+| Лог | удалялся при переполнении, писался без сброса на диск (при аварийной остановке — файл из нулевых байтов) | ротация в `*.log.1`, запись `WriteThrough`; «превышений нет» больше не пишется каждые N секунд |
 
-В случае обнаружения превышения любым rphost'ом установленного для него лимита памяти, служба rphost-manager перенастривает свойства соответствующего рабочего сервера 1С, а именно **TemporaryAllowedProcessesTotalMemory** (временно допустимый объём памяти процессов) и **TemporaryAllowedProcessesTotalMemoryTimeLimit** (интервал превышения допустимого объёма памяти процессов), таким образом, чтобы менеджер кластера 1С начал перезапуск rphost'ов. После перезапуска служба rphost-manager возвращает эти настройки к исходным значениям.
+## Установка
 
-Совместимо с версиями платформы 1С:Предприятие 8.3.15 и выше.
+1. Установить [.NET 8 Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) (достаточно «.NET Runtime» или «ASP.NET Core Runtime»).
+2. Распаковать сборку, например, в `D:\RphostManager`.
+3. От имени администратора:
+   ```powershell
+   D:\RphostManager\scripts\install.ps1 -PlatformVersion 8.5.1.1621 -InstallDir D:\RphostManager
+   ```
+   Скрипт регистрирует `C:\Program Files\1cv8\8.5.1.1621\bin\comcntr.dll`, проверяет создание `V85.COMConnector`, создаёт службу с автоперезапуском при сбое.
+4. Заполнить `appsettings.json`, запустить службу, проверить `rphost-manager.log` в режиме `DryRun`, затем выставить `"DryRun": false` и перезапустить службу.
 
-**Установка**
-1. Установить [.NET Core 3.1](https://dotnet.microsoft.com/download).
-2. Установить COMConnector 1C, выполнив команду от имени администратора:
-```SQL
-regsvr32 "C:\Program Files\1cv8\8.3.15.1778\bin\comcntr.dll"
-```
-4. Распаковать содержимое [установочного архива](https://github.com/zhichkin/rphost-manager/releases) в любой каталог.
-5. Установить сервис Windows, выполнив команду от имени администратора:
-```SQL
-sc create "1C RpHost Manager" binPath="D:\RphostManager\rphost-manager.exe"
-```
+Важно для 8.5:
+- `V83.COMConnector` к кластеру 8.5 не подключится («Несоответствие версий клиента и сервера»).
+- Версия `comcntr.dll` должна совпадать с версией агента кластера (`ragent`). После обновления платформы повторно зарегистрируйте `comcntr.dll` новой версии.
+- В одном процессе не должны создаваться коннекторы 8.3 и 8.5 одновременно.
+- У «Интервала превышения допустимого объёма памяти» значение по умолчанию 0 (перезапуск выключен). Служба временно выставляет 1 с и затем возвращает исходное значение.
 
-**Настройка**
+## Настройки
 
-- **LogSize** - размер лога программы в байтах. По достижению этого лимита файл лога перезаписывается.
-- **CLSID** - идентификатор COM объекта "V83.COMConnector". Данная настройка используется только в том случае, если она заполнена. В противном случае используется ProgID "V83.COMConnector".
-- **InspectionPeriodicity** - периодичность инспекции объёма памяти, используемого rphost'ами, в секундах.
-- **ServerAddress** - адрес центрального сервера 1С.
-- **UserName** - имя пользователя для подключения к кластеру 1С.
-- **Password** - пароль пользователя для подключения к кластеру 1С.
-- **WorkingServerResetWaitTime** - период ожидания переключения rphost'ов менеджером кластера 1С в нерабочее состояние в секундах.
-- **WorkingProcessMemoryLimit** - лимит памяти для одного rphost'а в килобайтах. Используется только в том случае, если не определён список индивидуальных настроек для рабочих серверов **WorkingServerMemoryLimits**.
-- **WorkingServerMemoryLimits** - список рабочих серверов 1С, которые нужно инспектировать, и лимит памяти rphost'а для каждого сервера в отдельности. Если список пустой, то инспектируются все сервера кластера, а в качестве лимита памяти rphost'а используется настройка **WorkingProcessMemoryLimit**.
+| Параметр | По умолчанию | Описание |
+|---|---|---|
+| `LogSize` | 1048576 | размер лога в байтах, затем ротация в `rphost-manager.log.1` |
+| `ComProgId` | `V85.COMConnector` | ProgID коннектора (`V83.COMConnector` для 8.3) |
+| `CLSID` | пусто | если задан, используется вместо ProgID. 8.5: `BBAB44B3-6C80-43B1-AFEC-3094B12122BE`, 8.3: `181E893D-73A4-4722-B61D-D604B3D67D47` |
+| `ServerAddress` | `tcp://localhost:1540` | адрес агента центрального сервера |
+| `UserName` / `Password` | пусто | администратор кластера |
+| `InspectionPeriodicity` | 300 | период инспекции, секунд (минимум 10) |
+| `DryRun` | `true` | только логировать превышения, не менять настройки серверов |
+| `WorkingServerResetWaitTime` | 10 | сколько секунд держать временный лимит |
+| `WorkingServerResetCooldown` | 900 | минимальный интервал между сбросами одного сервера, секунд |
+| `ResetMemoryLimitPercent` | 80 | временный лимит в % от текущего суммарного объёма процессов сервера (10–95) |
+| `WorkingProcessMemoryLimit` | 4194304 | общий лимит памяти одного rphost, Кб |
+| `WorkingServerMemoryLimits` | `{}` | allowlist рабочих серверов с индивидуальными лимитами, Кб. Пусто — все серверы с общим лимитом |
+| `HostOptions.ShutdownTimeout` | `00:01:30` | максимум ожидания завершения инспекции при остановке; должен быть больше `WorkingServerResetWaitTime` + ~30 с |
 
-**Пример 1. Файл appsettings.json (общая для всех рабочих серверов настройка)**
-```JSON
+Пример:
+```json
 {
-  "LogSize": 131072,
-  "CLSID": "",
-  "InspectionPeriodicity": 180,
-  "ServerAddress": "tcp://MSK01:1540",
-  "UserName": "",
-  "Password": "",
-  "WorkingServerResetWaitTime": 10,
-  "WorkingProcessMemoryLimit": 4194304,
-  "WorkingServerMemoryLimits": {},
-  "HostOptions": {
-    "ShutdownTimeout": "00:00:30"
-  }
-}
-```
-
-**Пример 2. Файл appsettings.json (индивидуальная настройка рабочих серверов)**
-```JSON
-{
-  "LogSize": 262144,
-  "CLSID": "181E893D-73A4-4722-B61D-D604B3D67D47",
+  "ComProgId": "V85.COMConnector",
+  "ServerAddress": "tcp://srv1c-03:1540",
+  "UserName": "cluster-admin",
+  "Password": "***",
+  "DryRun": false,
   "InspectionPeriodicity": 300,
-  "ServerAddress": "tcp://MSK01:1540",
-  "UserName": "",
-  "Password": "",
   "WorkingServerResetWaitTime": 10,
-  "WorkingProcessMemoryLimit": 2097152,
+  "WorkingServerResetCooldown": 900,
+  "WorkingProcessMemoryLimit": 8388608,
   "WorkingServerMemoryLimits": {
-    "MSK01-SRV01": 1048576,
-    "MSK01-SRV02": 2097152
+    "srv1c-03": 8388608
   },
-  "HostOptions": {
-    "ShutdownTimeout": "00:00:30"
-  }
+  "HostOptions": { "ShutdownTimeout": "00:01:30" }
 }
+```
+
+Имя рабочего сервера в `WorkingServerMemoryLimits` должно совпадать с `HostName` из консоли кластера (регистр не важен).
+
+## Сборка
+
+```powershell
+dotnet publish src/rphost-manager/rphost-manager.csproj -c Release -o publish
+Copy-Item scripts publish\scripts -Recurse
 ```
