@@ -29,7 +29,8 @@ namespace rphost_manager
                 FileLogger.Log("--check: single inspection, DRY-RUN, server " + settings.ServerAddress
                     + ", COM " + (string.IsNullOrWhiteSpace(settings.CLSID) ? settings.ComProgId : "{" + settings.CLSID + "}")
                     + ", marshaling " + settings.ComArgumentMarshaling
-                    + ", process " + (Environment.Is64BitProcess ? "x64" : "x86") + ", user " + Environment.UserName);
+                    + ", process " + (Environment.Is64BitProcess ? "x64" : "x86") + ", OS user " + Environment.UserName
+                    + ", cluster user '" + settings.UserName + "'");
 #pragma warning disable CA1416
                 host.Services.GetRequiredService<IRpHostManagerService>().InspectWorkingProcesses();
 #pragma warning restore CA1416
@@ -51,7 +52,14 @@ namespace rphost_manager
                 })
                 .ConfigureServices((context, services) =>
                 {
-                    IConfiguration config = context.Configuration;
+                    // Настройки службы читаются ТОЛЬКО из appsettings.json, без переменных окружения:
+                    // CreateDefaultBuilder добавляет AddEnvironmentVariables() без префикса, и системная
+                    // переменная Windows USERNAME (ключи регистронезависимы) перекрывала "UserName" из json —
+                    // служба аутентифицировалась в кластере под пользователем ОС (v2.0.0–v2.0.1).
+                    IConfiguration config = new ConfigurationBuilder()
+                        .SetBasePath(AppContext.BaseDirectory)
+                        .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+                        .Build();
 
                     AppSettings settings = new AppSettings();
                     config.Bind(settings);

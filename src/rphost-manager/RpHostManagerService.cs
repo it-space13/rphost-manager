@@ -177,6 +177,8 @@ namespace rphost_manager
             if (!_connectorInfoLogged)
             {
                 LogConnectorLibrary(connectorType);
+                FileLogger.Log("Cluster administrator (appsettings.json): '" + Settings.UserName + "'"
+                    + (string.IsNullOrEmpty(Settings.Password) ? ", password is empty" : string.Empty) + ".");
                 FileLogger.Log("COM object arguments marshaling: " + (UseDispatchWrapper ? "Dispatch (VT_DISPATCH)" : "Raw") + ".");
                 _connectorInfoLogged = true;
             }
