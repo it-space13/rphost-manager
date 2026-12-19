@@ -14,7 +14,30 @@ namespace rphost_manager
                 Console.Error.WriteLine("rphost-manager works on Windows only (COM connector 1C).");
                 return;
             }
-            CreateHostBuilder(args).Build().Run();
+            bool check = Array.Exists(args, a => string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase));
+            string[] hostArgs = Array.FindAll(args, a => !string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase));
+            IHost host = CreateHostBuilder(hostArgs).Build();
+
+            // rphost-manager.exe --check : одна инспекция в консоли, всегда в режиме DryRun
+            if (check)
+            {
+                Console.OutputEncoding = System.Text.Encoding.UTF8;
+                FileLogger.EchoToConsole = true;
+                AppSettings settings = host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AppSettings>>().Value;
+                settings.DryRun = true;
+                settings.WorkingServerResetCooldown = 0;
+                FileLogger.Log("--check: single inspection, DRY-RUN, server " + settings.ServerAddress
+                    + ", COM " + (string.IsNullOrWhiteSpace(settings.CLSID) ? settings.ComProgId : "{" + settings.CLSID + "}")
+                    + ", marshaling " + settings.ComArgumentMarshaling
+                    + ", process " + (Environment.Is64BitProcess ? "x64" : "x86") + ", user " + Environment.UserName);
+#pragma warning disable CA1416
+                host.Services.GetRequiredService<IRpHostManagerService>().InspectWorkingProcesses();
+#pragma warning restore CA1416
+                FileLogger.Log("--check: finished.");
+                return;
+            }
+
+            host.Run();
         }
 
         private static IHostBuilder CreateHostBuilder(string[] args)

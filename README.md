@@ -31,7 +31,12 @@
    D:\RphostManager\scripts\install.ps1 -PlatformVersion 8.5.1.1621 -InstallDir D:\RphostManager -Arch x64
    ```
    Скрипт регистрирует `C:\Program Files\1cv8\8.5.1.1621\bin\comcntr.dll`, проверяет создание `V85.COMConnector`, создаёт службу с автоперезапуском при сбое.
-4. Заполнить `appsettings.json`, запустить службу, проверить `rphost-manager.log` в режиме `DryRun`, затем выставить `"DryRun": false` и перезапустить службу.
+4. Заполнить `appsettings.json` и проверить без службы, от того же пользователя, под которым будет работать служба:
+   ```powershell
+   D:\RphostManager\rphost-manager.exe --check
+   ```
+   `--check` выполняет одну инспекцию в режиме DryRun и печатает в консоль аутентификацию, список rphost и их память.
+5. Запустить службу, проверить `rphost-manager.log` в режиме `DryRun`, затем выставить `"DryRun": false` и перезапустить службу.
 
 Важно для 8.5:
 - `V83.COMConnector` к кластеру 8.5 не подключится («Несоответствие версий клиента и сервера»).

@@ -61,7 +61,9 @@ namespace rphost_manager
             for (int i = 0; i < args.Length; i++)
             {
                 object arg = args[i];
+#pragma warning disable CS0618 // DispatchWrapper помечен Obsolete, но поддерживается в .NET 8 на Windows
                 wrapped[i] = (arg != null && Marshal.IsComObject(arg)) ? new DispatchWrapper(arg) : arg;
+#pragma warning restore CS0618
             }
             return wrapped;
         }
@@ -249,10 +251,12 @@ namespace rphost_manager
             string clusterName = GetString(cluster, "ClusterName");
 
             if (!AuthenticateWithCluster(cluster, clusterName)) return;
+            if (FileLogger.EchoToConsole) FileLogger.Log("Authenticated with cluster [" + clusterName + "] on " + Settings.ServerAddress + ".");
 
             Dictionary<string, ResetInfo> serversToReset = GetWorkingServersToReset(cluster);
             if (serversToReset.Count == 0)
             {
+                if (FileLogger.EchoToConsole) FileLogger.Log("Cluster [" + clusterName + "]: memory limits are not exceeded.");
                 return; // превышений нет — в лог не пишем, чтобы не раздувать его каждые N секунд
             }
 
@@ -316,6 +320,9 @@ namespace rphost_manager
                     bool enabled = GetBool(workingProcess, "IsEnable");
                     long memorySize = GetInt64(workingProcess, "MemorySize"); // Kb
                     string hostName = GetString(workingProcess, "HostName");
+
+                    if (FileLogger.EchoToConsole)
+                        FileLogger.Log("  " + hostName + " PID " + pid + " enabled=" + enabled + " memory=" + memorySize + " Kb");
 
                     if (!enabled) continue; // неактивные (уже выводимые) процессы не учитываем
                     if (!IsInspected(hostName)) continue; // сервер не в allowlist

@@ -19,6 +19,7 @@ namespace rphost_manager
             return _filePath;
         }
         public static int LogSize { get; set; } = 1024 * 1024;
+        public static bool EchoToConsole { get; set; } = false;
         public static void Log(string text)
         {
             lock (_syncLog)
@@ -53,6 +54,7 @@ namespace rphost_manager
             }
 
             string line = string.Format("[{0}] {1}{2}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), text, Environment.NewLine);
+            if (EchoToConsole) Console.Write(line);
             byte[] bytes = new UTF8Encoding(false).GetBytes(line);
 
             // WriteThrough + Flush(true): при аварийном завершении службы/сервера
