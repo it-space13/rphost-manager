@@ -19,9 +19,10 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }
 
 # 1. .NET 8 Runtime
-$runtimes = & dotnet --list-runtimes 2>$null
+$dotnetExe = if ($Arch -eq "x86") { "${env:ProgramFiles(x86)}\dotnet\dotnet.exe" } else { "$env:ProgramFiles\dotnet\dotnet.exe" }
+$runtimes = if (Test-Path $dotnetExe) { & $dotnetExe --list-runtimes 2>$null } else { @() }
 if (-not ($runtimes -match "Microsoft.NETCore.App 8\.")) {
-    throw "Не найден .NET 8 Runtime (x64). Установите runtime разрядности $Arch: https://dotnet.microsoft.com/download/dotnet/8.0"
+    throw "Не найден .NET 8 Runtime ($Arch). Установите runtime разрядности $Arch: https://dotnet.microsoft.com/download/dotnet/8.0"
 }
 
 # 2. COM-коннектор 8.5 той же разрядности, что сервер 1С и сборка службы
@@ -34,8 +35,8 @@ if ($Arch -eq "x64") {
 }
 if (-not $SkipComRegistration) {
     if (-not (Test-Path $comcntr)) { throw "Не найден $comcntr" }
-    & $regsvr32 /s $comcntr
-    if ($LASTEXITCODE -ne 0) { throw "regsvr32 вернул $LASTEXITCODE" }
+    $p = Start-Process -FilePath $regsvr32 -ArgumentList "/s `"$comcntr`"" -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "regsvr32 вернул $($p.ExitCode)" }
 }
 if ($Arch -eq "x86") {
     Write-Host "x86: проверка V85.COMConnector в 32-битном PowerShell"
