@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using System;
@@ -9,82 +8,45 @@ namespace rphost_manager
 {
     public sealed class WorkerService : BackgroundService
     {
-        private bool _stopping = false;
-        private object _stoppingSyncRoot = new object();
+        private AppSettings Settings { get; }
+        private IRpHostManagerService RpHostManager { get; }
 
-        private HostOptions Options { get; set; }
-        private AppSettings Settings { get; set; }
-        private IServiceProvider Services { get; set; }
-        private IRpHostManagerService RpHostManager { get; set; }
-        public WorkerService(IServiceProvider serviceProvider, IOptions<AppSettings> settings, IOptions<HostOptions> options)
+        public WorkerService(IRpHostManagerService rpHostManager, IOptions<AppSettings> settings)
         {
-            Options = options.Value;
             Settings = settings.Value;
-            Services = serviceProvider;
-            RpHostManager = Services.GetService<IRpHostManagerService>();
+            RpHostManager = rpHostManager;
         }
 
         public override Task StartAsync(CancellationToken cancellationToken)
         {
-            FileLogger.Log("rphost manager is started.");
+            FileLogger.Log("rphost manager " + typeof(WorkerService).Assembly.GetName().Version
+                + " is started. Server " + Settings.ServerAddress
+                + ", COM " + (string.IsNullOrWhiteSpace(Settings.CLSID) ? Settings.ComProgId : "{" + Settings.CLSID + "}")
+                + ", periodicity " + Settings.InspectionPeriodicity + " s"
+                + (Settings.DryRun ? ", DRY-RUN mode (settings of working servers are not changed)." : "."));
             return base.StartAsync(cancellationToken);
         }
-        
-        private void Stop()
-        {
-            lock (_stoppingSyncRoot)
-            {
-                _stopping = true;
-            }
-        }
-        private bool IsStopping()
-        {
-            lock (_stoppingSyncRoot)
-            {
-                return _stopping;
-            }
-        }
-        public override Task StopAsync(CancellationToken cancellationToken)
+
+        public override async Task StopAsync(CancellationToken cancellationToken)
         {
             FileLogger.Log("rphost manager is stopping ...");
-            try
-            {
-                // prevent running new inspection
-                Stop();
-                // wait for restoring of working server settings to initial state (see ResetWorkingServer method)
-                Task.Delay(Options.ShutdownTimeout, cancellationToken).Wait();
-            }
-            catch (Exception error)
-            {
-                FileLogger.Log(ExceptionHelper.GetErrorText(error));
-            }
+            // base.StopAsync отменяет stoppingToken и ждёт завершения текущей инспекции
+            // (в том числе восстановления лимитов рабочего сервера) не дольше HostOptions.ShutdownTimeout
+            await base.StopAsync(cancellationToken);
             FileLogger.Log("rphost manager is stopped.");
-            return base.StopAsync(cancellationToken);
         }
-        
-        protected override Task ExecuteAsync(CancellationToken cancellationToken)
-        {
-            // Running the job in the background
-            
-            //_ = Task.Run(async () => { await DoWorkAsync(cancellationToken); }, cancellationToken);
 
-            _ = Task.Factory.StartNew(DoWorkAsync, cancellationToken,
-                cancellationToken,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
+        protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            // COM-вызовы синхронные (позднее связывание), поэтому цикл инспекции работает в отдельном долгоживущем потоке
+            return Task.Factory.StartNew(() => DoWork(stoppingToken), stoppingToken,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
 
-            // Return completed task to let other services to run
-            return Task.CompletedTask;
-        }
-        private async Task DoWorkAsync(object cancellationToken)
+        private void DoWork(CancellationToken stoppingToken)
         {
-            await DoWorkAsync((CancellationToken)cancellationToken);
-        }
-        private async Task DoWorkAsync(CancellationToken cancellationToken)
-        {
-            while (!cancellationToken.IsCancellationRequested)
+            while (!stoppingToken.IsCancellationRequested)
             {
-                if (IsStopping()) return;
                 try
                 {
                     RpHostManager.InspectWorkingProcesses();
@@ -93,7 +55,11 @@ namespace rphost_manager
                 {
                     FileLogger.Log(ExceptionHelper.GetErrorText(error));
                 }
-                await Task.Delay(TimeSpan.FromSeconds(Settings.InspectionPeriodicity), cancellationToken);
+
+                if (stoppingToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(Math.Max(10, Settings.InspectionPeriodicity))))
+                {
+                    return;
+                }
             }
         }
     }
